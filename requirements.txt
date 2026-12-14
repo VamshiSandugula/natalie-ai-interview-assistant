@@ -1,0 +1,10 @@
+
+gradio==6.33.0
+requests
+pymupdf
+python-docx
+python-dotenv
+google-genai
+langchain
+langchain-core
+langchain-google-genai
