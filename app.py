@@ -9,12 +9,6 @@ from docx import Document
 from dotenv import load_dotenv
 from google import genai
 
-from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_core.messages import (
-    HumanMessage,
-    AIMessage,
-    SystemMessage
-)
 
 
 # ==================================================
@@ -38,10 +32,22 @@ gemini_client = genai.Client(
     api_key=GOOGLE_API_KEY
 )
 
-model = ChatGoogleGenerativeAI(
-    model=GEMINI_MODEL,
-    google_api_key=GOOGLE_API_KEY
-)
+
+def generate_gemini_text(prompt):
+    try:
+        response = gemini_client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=prompt
+        )
+    except Exception as error:
+        raise gr.Error(f"Gemini generation error: {error}")
+
+    result = response.text
+    if not result or not result.strip():
+        raise gr.Error("Gemini returned an empty response. Please try again.")
+    return result.strip()
+
+
 
 
 # ==================================================
@@ -361,17 +367,13 @@ def start_interview(
         1
     )
 
-    response = model.invoke([
-        SystemMessage(content=prompt)
-    ])
-
-    first_question = response.text.strip()
+    first_question = generate_gemini_text(prompt)
 
     if not first_question:
         raise gr.Error("Natalie could not generate a question.")
 
     history = [
-        AIMessage(content=first_question)
+        {"role": "Natalie", "content": first_question}
     ]
 
     question_count = 1
@@ -400,64 +402,56 @@ def submit_voice_answer(
     question_count,
     candidate_context
 ):
-
-    if not history:
+    if not history or question_count < 1:
         raise gr.Error("Please start the interview first.")
 
-    if question_count >= 5:
-        raise gr.Error("You have already completed all five questions.")
+    if question_count > 5:
+        raise gr.Error("This interview has already been completed.")
 
     candidate_answer = transcribe_audio(audio_path)
-
     history = history + [
-        HumanMessage(content=candidate_answer)
+        {"role": "Candidate", "content": candidate_answer}
     ]
 
-    # After the fifth answer, finish the interview
+    # Finish only after the candidate has answered question five.
     if question_count == 5:
-
         completion_message = (
             "Thank you for completing all five questions. "
-            "That concludes your interview. "
-            "Thank you for your time!"
+            "That concludes your interview. Thank you for your time!"
         )
-
         audio_path = generate_speech(completion_message)
-
         return (
             completion_message,
             history,
-            question_count,
+            6,
             None,
             candidate_answer,
             audio_path,
             candidate_context
         )
 
-    # Generate next question
     next_question_number = question_count + 1
-
     prompt = create_interview_prompt(
         topic,
         candidate_context,
         next_question_number
     )
 
-    messages = [
-        SystemMessage(content=prompt)
-    ] + history
+    history_text = "\n".join(
+        f"{item['role']}: {item['content']}" for item in history
+    )
+    full_prompt = (
+        f"{prompt}\n\n"
+        f"INTERVIEW CONVERSATION SO FAR:\n{history_text}\n\n"
+        "Based on the candidate's answers and the conversation above, "
+        "generate the next distinct interview question. "
+        "Output only that question."
+    )
 
-    response = model.invoke(messages)
-
-    next_question = response.text.strip()
-
-    if not next_question:
-        raise gr.Error("Natalie could not generate the next question.")
-
+    next_question = generate_gemini_text(full_prompt)
     history = history + [
-        AIMessage(content=next_question)
+        {"role": "Natalie", "content": next_question}
     ]
-
     audio_path = generate_speech(next_question)
 
     return (
@@ -471,7 +465,6 @@ def submit_voice_answer(
     )
 
 
-# ==================================================
 # 10. GRADIO USER INTERFACE
 # ==================================================
 
